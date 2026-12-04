@@ -58,8 +58,10 @@ func Backfill(ctx context.Context, path string, cfg config.CommandConfig) error 
 	if _, err := exec.LookPath(cfg.Cmd); err != nil {
 		return fmt.Errorf("locate OCR command: %w", err)
 	}
-	failed := 0
+	done, failed := 0, 0
 	for id, image := range images {
+		done++
+		fmt.Printf("[%d/%d] %s\n", done, len(images), image)
 		text, err := Recognize(ctx, cfg, image)
 		if ctx.Err() != nil {
 			return ctx.Err()
