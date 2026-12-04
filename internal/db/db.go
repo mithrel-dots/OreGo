@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,16 +13,23 @@ import (
 	"orego/pkg/models"
 )
 
+// Store manages screenshot history and its OCR index.
 type Store struct {
 	db *sql.DB
 }
 
+// New opens the library and initializes any missing schema.
 func New(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
 		return nil, fmt.Errorf("failed to create db directory: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", dbPath)
+	absolute, err := filepath.Abs(dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("resolve database path: %w", err)
+	}
+	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("failed to open db: %w", err)
 	}
@@ -35,6 +43,7 @@ func New(dbPath string) (*Store, error) {
 	return s, nil
 }
 
+// Close releases database connections.
 func (s *Store) Close() error {
 	return s.db.Close()
 }
@@ -158,6 +167,7 @@ func (s *Store) Save(sc *models.Screenshot, result *OCRResult) error {
 	return nil
 }
 
+// ListScreenshots returns matching captures newest first. A zero limit includes all matches.
 func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]models.Screenshot, error) {
 	baseQuery := `
 	SELECT 
@@ -220,6 +230,7 @@ func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]m
 	return results, nil
 }
 
+// ListAllPaths maps capture IDs to image paths for cleanup.
 func (s *Store) ListAllPaths() (map[int64]string, error) {
 	rows, err := s.db.Query("SELECT id, file_path FROM screenshots")
 	if err != nil {
@@ -242,6 +253,7 @@ func (s *Store) ListAllPaths() (map[int64]string, error) {
 	return paths, nil
 }
 
+// DeleteScreenshot removes the image and its history entry.
 func (s *Store) DeleteScreenshot(id int64) error {
 	path, err := s.GetScreenshotPath(id)
 	if err != nil {
@@ -256,6 +268,7 @@ func (s *Store) DeleteScreenshot(id int64) error {
 	return err
 }
 
+// GetScreenshotPath returns the saved image path for an ID.
 func (s *Store) GetScreenshotPath(id int64) (string, error) {
 	var path string
 	err := s.db.QueryRow("SELECT file_path FROM screenshots WHERE id = ?", id).Scan(&path)
@@ -265,6 +278,7 @@ func (s *Store) GetScreenshotPath(id int64) (string, error) {
 	return path, err
 }
 
+// GetScreenshot loads capture metadata and its associated clients.
 func (s *Store) GetScreenshot(id int64) (*models.Screenshot, error) {
 	var sc models.Screenshot
 	var ts time.Time
@@ -305,5 +319,8 @@ func (s *Store) GetScreenshot(id int64) (*models.Screenshot, error) {
 		sc.Clients = append(sc.Clients, c)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read screenshot clients: %w", err)
+	}
 	return &sc, nil
 }

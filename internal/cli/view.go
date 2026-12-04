@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"orego/internal/db"
 )
 
 var (
@@ -16,15 +14,10 @@ var (
 )
 
 var viewCmd = &cobra.Command{
-	Use:   "view [id]",
-	Short: "Open a screenshot in the default viewer",
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 1 {
-			return fmt.Errorf("accepts 1 arg(s), received %d", len(args))
-		}
-		return nil
-	},
-	Run: runView,
+	Use:   "view <id>",
+	Short: "View a screenshot with kitty icat (use --icat=false for the default viewer)",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runView,
 }
 
 func init() {
@@ -32,37 +25,25 @@ func init() {
 	rootCmd.AddCommand(viewCmd)
 }
 
-func runView(cmd *cobra.Command, args []string) {
-	homeDir, err := os.UserHomeDir()
+func runView(cmd *cobra.Command, args []string) error {
+	store, err := openLibrary()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error getting home dir: %v\n", err)
-		os.Exit(1)
-	}
-
-	dbPath := filepath.Join(homeDir, ".local/share/orego/orego.db")
-	store, err := db.New(dbPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error initializing DB: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("open screenshot library: %w", err)
 	}
 	defer store.Close()
 
 	id, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Invalid ID: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("invalid screenshot ID: %w", err)
 	}
 
 	path, err := store.GetScreenshotPath(id)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		fmt.Fprintf(os.Stderr, "File no longer exists: %s\n", path)
-		fmt.Println("Tip: Run 'orego cleanup' to remove stale records.")
-		os.Exit(1)
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("inspect screenshot: %w", err)
 	}
 
 	if useIcat {
@@ -71,8 +52,7 @@ func runView(cmd *cobra.Command, args []string) {
 		// Open the file to pipe it into stdin
 		file, err := os.Open(path)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error opening file: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("opening file: %w", err)
 		}
 		defer file.Close()
 
@@ -83,15 +63,14 @@ func runView(cmd *cobra.Command, args []string) {
 		icatCmd.Stderr = os.Stderr
 
 		if err := icatCmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running icat: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("running icat: %w", err)
 		}
-		return
+		return nil
 	}
 
 	fmt.Printf("Opening %s...\n", path)
 	if err := exec.Command("xdg-open", path).Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening viewer: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("opening viewer: %w", err)
 	}
+	return nil
 }

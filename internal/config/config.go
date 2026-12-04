@@ -9,23 +9,27 @@ import (
 	"text/template"
 )
 
+// CommandConfig specifies an executable and its argument templates.
 type CommandConfig struct {
 	Cmd  string   `json:"cmd"`
 	Args []string `json:"args"`
 }
 
+// GrimConfig selects capture arguments for one monitor or all outputs.
 type GrimConfig struct {
 	Cmd        string   `json:"cmd"`
 	ArgsAll    []string `json:"args_all"`
 	ArgsSingle []string `json:"args_single"`
 }
 
+// EditorConfig specifies the editor for saved and clipboard-only captures.
 type EditorConfig struct {
 	Cmd     string   `json:"cmd"`
 	Args    []string `json:"args"`
 	ArgsOCR []string `json:"args_ocr"`
 }
 
+// CaptureConfig describes the external commands used during capture.
 type CaptureConfig struct {
 	Grim      GrimConfig    `json:"grim"`
 	Editor    EditorConfig  `json:"editor"`
@@ -34,10 +38,12 @@ type CaptureConfig struct {
 	Notify    CommandConfig `json:"notify"`
 }
 
+// Config contains user overrides for OreGo.
 type Config struct {
 	Capture CaptureConfig `json:"capture"`
 }
 
+// Default returns the built-in capture commands and argument templates.
 func Default() Config {
 	return Config{
 		Capture: CaptureConfig{
@@ -67,6 +73,7 @@ func Default() Config {
 	}
 }
 
+// Path resolves the configuration file in the user configuration directory.
 func Path() (string, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
@@ -76,6 +83,7 @@ func Path() (string, error) {
 	return filepath.Join(configDir, "orego", "config.json"), nil
 }
 
+// Load applies user overrides to the defaults when a config file exists.
 func Load() (Config, error) {
 	cfg := Default()
 
@@ -93,12 +101,13 @@ func Load() (Config, error) {
 	}
 
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("failed to parse config: %w", err)
+		return cfg, fmt.Errorf("parse config %s: %w", configPath, err)
 	}
 
 	return cfg, nil
 }
 
+// RenderArgs expands each template into a separate command argument.
 func RenderArgs(args []string, data map[string]string) ([]string, error) {
 	rendered := make([]string, 0, len(args))
 	for _, arg := range args {
@@ -108,12 +117,12 @@ func RenderArgs(args []string, data map[string]string) ([]string, error) {
 		}
 		tmpl, err := template.New("arg").Option("missingkey=error").Parse(arg)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse arg template: %w", err)
+			return nil, fmt.Errorf("parse argument template %q: %w", arg, err)
 		}
 
 		var buf bytes.Buffer
 		if err := tmpl.Execute(&buf, data); err != nil {
-			return nil, fmt.Errorf("failed to render arg template: %w", err)
+			return nil, fmt.Errorf("render argument template %q: %w", arg, err)
 		}
 		rendered = append(rendered, buf.String())
 	}

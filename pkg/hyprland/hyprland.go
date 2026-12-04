@@ -43,6 +43,7 @@ func runHyprctl(args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
+// GetScreenshotData collects the window and workspace metadata for a capture.
 func GetScreenshotData(captureAll bool) (*models.Screenshot, error) {
 	rawActive, err := runHyprctl("activewindow", "-j")
 	if err != nil {
@@ -51,7 +52,9 @@ func GetScreenshotData(captureAll bool) (*models.Screenshot, error) {
 	var activeWin HyprWindow
 	if len(rawActive) > 0 && string(rawActive) != "{}" {
 		// Ignore error here as empty active window is possible (e.g. desktop focused)
-		_ = json.Unmarshal(rawActive, &activeWin)
+		if err := json.Unmarshal(rawActive, &activeWin); err != nil {
+			return nil, fmt.Errorf("parse active window: %w", err)
+		}
 	}
 
 	rawMonitors, err := runHyprctl("monitors", "-j")
@@ -66,7 +69,7 @@ func GetScreenshotData(captureAll bool) (*models.Screenshot, error) {
 	var activeMon HyprMonitor
 	visibleWorkspaceIDs := make(map[int]bool)
 	foundMon := false
-	
+
 	for _, m := range monitors {
 		visibleWorkspaceIDs[m.ActiveWorkspace.ID] = true
 		if m.Focused {
@@ -125,7 +128,7 @@ func GetScreenshotData(captureAll bool) (*models.Screenshot, error) {
 	if currentUser != nil {
 		username = currentUser.Username
 	}
-	
+
 	monitorName := activeMon.Name
 	if captureAll {
 		monitorName = "all-visible"

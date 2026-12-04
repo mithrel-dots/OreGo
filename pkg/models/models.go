@@ -2,6 +2,7 @@ package models
 
 import "time"
 
+// CaptureMetadata identifies when, where, and by whom a screenshot was taken.
 type CaptureMetadata struct {
 	Ts       time.Time `json:"ts"`
 	Timezone string    `json:"timezone"`
@@ -11,6 +12,7 @@ type CaptureMetadata struct {
 	Version  string    `json:"version"`
 }
 
+// WindowState records Hyprland window flags at capture time.
 type WindowState struct {
 	Floating   bool `json:"floating"`
 	Fullscreen int  `json:"fullscreen"`
@@ -18,6 +20,7 @@ type WindowState struct {
 	Pinned     bool `json:"pinned"`
 }
 
+// ActiveWindow describes the focused window at capture time.
 type ActiveWindow struct {
 	Address string      `json:"address"`
 	Class   string      `json:"class"`
@@ -26,6 +29,7 @@ type ActiveWindow struct {
 	State   WindowState `json:"state"`
 }
 
+// Workspace describes the captured workspace or visible workspaces.
 type Workspace struct {
 	ID              int    `json:"id"`
 	Name            string `json:"name"`
@@ -35,6 +39,7 @@ type Workspace struct {
 	LastWindowTitle string `json:"last_window_title"`
 }
 
+// Client identifies a window on a captured workspace.
 type Client struct {
 	Address     string `json:"address"`
 	Class       string `json:"class"`

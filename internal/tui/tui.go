@@ -18,20 +18,19 @@ import (
 	"orego/pkg/models"
 )
 
-func RenderTable(store *db.Store) error {
+// RenderTable opens an interactive list of matching screenshots.
+func RenderTable(store *db.Store, field, value string) error {
 	// Fetch initial data
-	entries, err := store.ListScreenshots(0, "", "")
+	entries, err := store.ListScreenshots(0, field, value)
 	if err != nil {
 		return err
 	}
 
 	m := model{
-		store:     store,
-		entries:   entries,
-		showIdx:   -1,
-		deleteIdx: -1,
-		keys:      newKeyMap(),
-		help:      help.New(),
+		store:   store,
+		entries: entries,
+		keys:    newKeyMap(),
+		help:    help.New(),
 	}
 	m.help.ShowAll = true
 	m.initTable()
@@ -42,17 +41,15 @@ func RenderTable(store *db.Store) error {
 }
 
 type model struct {
-	store     *db.Store
-	table     table.Model
-	entries   []models.Screenshot
-	showIdx   int
-	deleteIdx int
-	width     int
-	height    int
-	status    string
-	keys      keyMap
-	help      help.Model
-	showHelp  bool
+	store    *db.Store
+	table    table.Model
+	entries  []models.Screenshot
+	width    int
+	height   int
+	status   string
+	keys     keyMap
+	help     help.Model
+	showHelp bool
 }
 
 type keyMap struct {
@@ -167,7 +164,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			idx := m.table.Cursor()
 			if idx >= 0 && idx < len(m.entries) {
 				sel := m.entries[idx]
-				_ = exec.Command("xdg-open", sel.FilePath).Start()
+				if err := openViewer(sel.FilePath); err != nil {
+					m.status = fmt.Sprintf("Open failed: %v", err)
+					return m, nil
+				}
 				m.status = fmt.Sprintf("Opened %s", sel.FilePath)
 			}
 			return m, nil
@@ -208,7 +208,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				folder := filepath.Dir(sel.FilePath)
-				if err := exec.Command("xdg-open", folder).Start(); err != nil {
+				if err := openViewer(folder); err != nil {
 					m.status = fmt.Sprintf("Open folder failed: %v", err)
 					return m, nil
 				}
@@ -364,4 +364,13 @@ func (m *model) applyStyles() {
 		Background(lipgloss.Color("57")).
 		Bold(false)
 	m.table.SetStyles(s)
+}
+
+func openViewer(path string) error {
+	cmd := exec.Command("xdg-open", path)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }

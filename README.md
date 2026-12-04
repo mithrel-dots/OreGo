@@ -20,7 +20,7 @@ It's a Go binary using Cobra for the CLI and SQLite for storage.
 *   **Database:** SQLite
 *   **Tools Used:**
     *   `grim` (for capturing)
-    *   `satty` (for editing/annotation) - *Hardcoded for now, but I might make this modular in the future.*
+    *   `satty` (for editing/annotation) (configurable)
     *   `hyprctl` (to get window info)
     *   `tesseract` (Optional, only for OCR)
     *   `wl-copy` (for clipboard support)
@@ -78,7 +78,7 @@ You'll need `grim`, `satty`, `wl-clipboard`, and `go`. `tesseract` is optional i
 ```bash
 pacman -S grim satty wl-clipboard go
 # Optional for OCR:
-pacman -S tesseract tesseract-data-eng
+pacman -S tesseract tesseract-data-eng tesseract-data-ces
 ```
 
 ### Build
@@ -121,7 +121,7 @@ orego list --filter-by title "GitHub"
 ```
 
 ### View
-Open a screenshot by ID.
+View a screenshot by ID with kitty icat. Use `--icat=false` to open the default viewer.
 ```bash
 orego view 42
 ```

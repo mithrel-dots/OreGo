@@ -49,10 +49,12 @@ func init() {
 }
 
 func runOCRFlow(cmd *cobra.Command, tmpPath string, cfg config.Config) error {
-	ocrPath := filepath.Join(
-		os.TempDir(),
-		fmt.Sprintf("orego-ocr-%d.png", time.Now().UnixNano()),
-	)
+	dir, err := os.MkdirTemp("", "orego-ocr-*")
+	if err != nil {
+		return fmt.Errorf("create clipboard OCR directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	ocrPath := filepath.Join(dir, "edited.png")
 
 	fmt.Println("Opening editor for OCR... (Crop if needed, then click Save)")
 
@@ -74,9 +76,11 @@ func runOCRFlow(cmd *cobra.Command, tmpPath string, cfg config.Config) error {
 	}
 
 	if _, err := os.Stat(ocrPath); err != nil {
-		return nil // user cancelled, not an error
+		if os.IsNotExist(err) {
+			return nil
+		} // editor closed without saving
+		return fmt.Errorf("inspect clipboard OCR image: %w", err)
 	}
-	defer os.Remove(ocrPath)
 
 	text, err := recognizeText(cmd, cfg, ocrPath)
 	if err != nil {
@@ -124,8 +128,6 @@ func recognizeText(cmd *cobra.Command, cfg config.Config, path string) ([]byte, 
 }
 
 func runCapture(cmd *cobra.Command, args []string) error {
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("error getting home dir: %w", err)
@@ -253,7 +255,9 @@ func runCapture(cmd *cobra.Command, args []string) error {
 
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
-	encoder.Encode(data)
+	if err := encoder.Encode(data); err != nil {
+		return fmt.Errorf("write saved screenshot metadata: %w", err)
+	}
 	if ocrErr != nil {
 		return fmt.Errorf("screenshot saved to %s and recorded in history, but OCR indexing failed: %w", targetPath, ocrErr)
 	}

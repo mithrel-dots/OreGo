@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
-	"orego/internal/db"
+
 	"orego/internal/tui"
 )
 
@@ -19,9 +20,10 @@ var (
 )
 
 var listCmd = &cobra.Command{
-	Use:   "list",
+	Use:   "list [value]",
+	Args:  cobra.MaximumNArgs(1),
 	Short: "List recent screenshots or open TUI",
-	Run:   runList,
+	RunE:  runList,
 }
 
 func init() {
@@ -29,62 +31,52 @@ func init() {
 	listCmd.Flags().StringVar(&filterValue, "value", "", "Value to search for")
 	listCmd.Flags().BoolVar(&useTui, "tui", false, "Open interactive TUI")
 	listCmd.Flags().BoolVar(&useTv, "tv", false, "Output tab-separated rows for television")
+	listCmd.MarkFlagsMutuallyExclusive("tui", "tv")
 	rootCmd.AddCommand(listCmd)
 }
 
-func runList(cmd *cobra.Command, args []string) {
+func runList(cmd *cobra.Command, args []string) error {
 	if filterValue == "" && len(args) > 0 {
 		filterValue = args[0]
 	}
 
-	homeDir, err := os.UserHomeDir()
+	store, err := openLibrary()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error getting home dir: %v\n", err)
-		os.Exit(1)
-	}
-
-	dbPath := filepath.Join(homeDir, ".local/share/orego/orego.db")
-	store, err := db.New(dbPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error initializing DB: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("open screenshot library: %w", err)
 	}
 	defer store.Close()
 
 	if useTv {
 		screenshots, err := store.ListScreenshots(0, filterField, filterValue)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error listing screenshots: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("listing screenshots: %w", err)
 		}
+		clean := strings.NewReplacer("\t", " ", "\n", " ", "\r", " ")
 		for _, sc := range screenshots {
-			fmt.Fprintf(os.Stdout, "%d\t%s\t%s\t%s\t%s\n",
+			_, err := fmt.Fprintf(os.Stdout, "%d\t%s\t%s\t%s\t%s\n",
 				sc.ID,
 				sc.Capture.Ts.Local().Format("2006-01-02 15:04"),
-				sc.ActiveWindow.Class,
-				sc.ActiveWindow.Title,
-				sc.FilePath,
+				clean.Replace(sc.ActiveWindow.Class),
+				clean.Replace(sc.ActiveWindow.Title),
+				clean.Replace(sc.FilePath),
 			)
+			if err != nil {
+				return fmt.Errorf("write television row: %w", err)
+			}
 		}
-		return
+		return nil
 	}
 
 	if useTui {
-		if filterField == "ocr" {
-			fmt.Fprintln(os.Stderr, "OCR search requires plain list output or --tv. Omit --tui.")
-			os.Exit(1)
+		if err := tui.RenderTable(store, filterField, filterValue); err != nil {
+			return fmt.Errorf("run TUI: %w", err)
 		}
-		if err := tui.RenderTable(store); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running TUI: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		return nil
 	}
 
 	screenshots, err := store.ListScreenshots(50, filterField, filterValue)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error listing screenshots: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("listing screenshots: %w", err)
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
@@ -98,5 +90,5 @@ func runList(cmd *cobra.Command, args []string) {
 			filepath.Base(sc.FilePath),
 		)
 	}
-	w.Flush()
+	return w.Flush()
 }

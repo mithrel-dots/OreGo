@@ -13,9 +13,11 @@ var selectResultID string
 var selectAction string
 
 var rootCmd = &cobra.Command{
-	Use:   "orego",
-	Short: "Context-Aware Screenshot Tool",
-	Long:  `orego captures screenshots with rich metadata (window class, title, workspace state) and stores them in a searchable SQLite database.`,
+	Use:           "orego",
+	SilenceErrors: true,
+	SilenceUsage:  true,
+	Short:         "Context-Aware Screenshot Tool",
+	Long:          `orego captures screenshots with rich metadata (window class, title, workspace state) and stores them in a searchable SQLite database.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if cmd.Flags().Changed("select") || cmd.Flags().Changed("result-id") {
 			if strings.TrimSpace(selectResultID) == "" {
@@ -41,6 +43,7 @@ func init() {
 	_ = rootCmd.PersistentFlags().MarkHidden("action")
 }
 
+// Execute dispatches a command and reports failures on standard error.
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

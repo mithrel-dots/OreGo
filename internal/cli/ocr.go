@@ -1,10 +1,9 @@
 package cli
 
 import (
-	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
+
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -19,20 +18,18 @@ func init() {
 }
 
 func runBackfill(cmd *cobra.Command, args []string) error {
-	cmd.SilenceUsage = true
-	cmd.SilenceErrors = true
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
+	path, err := libraryPath()
 	if err != nil {
-		return fmt.Errorf("locate screenshot library: %w", err)
+		return err
 	}
 	if cfg.Capture.OCR.Cmd == "" {
 		cfg.Capture.OCR.Cmd = "tesseract"
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return ocrscan.Backfill(ctx, filepath.Join(home, ".local/share/orego/orego.db"), cfg.Capture.OCR, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	return ocrscan.Backfill(ctx, path, cfg.Capture.OCR, cmd.OutOrStdout(), cmd.ErrOrStderr())
 }

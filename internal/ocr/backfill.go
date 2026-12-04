@@ -22,7 +22,17 @@ func Recognize(ctx context.Context, cfg config.CommandConfig, path string) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("render OCR arguments: %w", err)
 	}
-	out, err := exec.CommandContext(ctx, cfg.Cmd, args...).Output()
+	cmd := exec.CommandContext(ctx, cfg.Cmd, args...)
+	// A configured shell wrapper may start children that inherit its output pipes.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {

@@ -3,65 +3,46 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"orego/internal/db"
 )
 
 var pathCmd = &cobra.Command{
-	Use:   "path [id]",
+	Use:   "path <id>",
 	Short: "Print the full path to a screenshot",
-	Args: func(cmd *cobra.Command, args []string) error {
-		if len(args) != 1 {
-			return fmt.Errorf("accepts 1 arg(s), received %d", len(args))
-		}
-		return nil
-	},
-	Run: runPath,
+	Args:  cobra.ExactArgs(1),
+	RunE:  runPath,
 }
 
 func init() {
 	rootCmd.AddCommand(pathCmd)
 }
 
-func runPath(cmd *cobra.Command, args []string) {
+func runPath(cmd *cobra.Command, args []string) error {
 	id, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Invalid ID: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("invalid screenshot ID: %w", err)
 	}
 
-	homeDir, err := os.UserHomeDir()
+	store, err := openLibrary()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error getting home dir: %v\n", err)
-		os.Exit(1)
-	}
-
-	dbPath := filepath.Join(homeDir, ".local/share/orego/orego.db")
-	store, err := db.New(dbPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error initializing DB: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("open screenshot library: %w", err)
 	}
 	defer store.Close()
 
 	path, err := store.GetScreenshotPath(id)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			fmt.Fprintf(os.Stderr, "File no longer exists: %s\n", path)
-			fmt.Println("Tip: Run 'orego cleanup' to remove stale records.")
-			os.Exit(1)
+			return fmt.Errorf("file no longer exists: %s (run orego cleanup)", path)
 		}
-		fmt.Fprintf(os.Stderr, "Error reading file: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("reading file: %w", err)
 	}
 
 	fmt.Println(path)
+	return nil
 }

@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	_ "modernc.org/sqlite"
-	"orego/internal/db"
+	"net/url"
 )
 
 const tarragonOnceLimit = 50
@@ -51,7 +51,10 @@ type screenshotCandidate struct {
 }
 
 func runTarragonOnce(cmd *cobra.Command, query string) error {
-	results := searchScreenshots(strings.TrimSpace(query))
+	results, err := searchScreenshots(strings.TrimSpace(query))
+	if err != nil {
+		return fmt.Errorf("search Tarragon history: %w", err)
+	}
 
 	resp := tarragonSearchResponse{Results: make([]tarragonResultItem, 0, len(results))}
 	for _, r := range results {
@@ -122,13 +125,7 @@ func openScreenshotByID(id int64) error {
 }
 
 func deleteScreenshotByID(id int64) error {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-
-	dbPath := filepath.Join(homeDir, ".local", "share", "orego", "orego.db")
-	store, err := db.New(dbPath)
+	store, err := openLibrary()
 	if err != nil {
 		return err
 	}
@@ -141,13 +138,7 @@ func deleteScreenshotByID(id int64) error {
 }
 
 func getScreenshotPathByID(id int64) (string, error) {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-
-	dbPath := filepath.Join(homeDir, ".local", "share", "orego", "orego.db")
-	store, err := db.New(dbPath)
+	store, err := openLibrary()
 	if err != nil {
 		return "", err
 	}
@@ -156,21 +147,22 @@ func getScreenshotPathByID(id int64) (string, error) {
 	return store.GetScreenshotPath(id)
 }
 
-func searchScreenshots(query string) []screenshotCandidate {
-	homeDir, err := os.UserHomeDir()
+func searchScreenshots(query string) ([]screenshotCandidate, error) {
+	dbPath, err := libraryPath()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 
-	dbPath := filepath.Join(homeDir, ".local", "share", "orego", "orego.db")
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
 
-	dsn := fmt.Sprintf("file:%s?mode=ro", dbPath)
+	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro"}).String()
 	dbConn, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer dbConn.Close()
 
@@ -181,7 +173,7 @@ func searchScreenshots(query string) []screenshotCandidate {
 		LIMIT ?
 	`, tarragonSearchScanLimit)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -191,7 +183,7 @@ func searchScreenshots(query string) []screenshotCandidate {
 	for rows.Next() {
 		var c screenshotCandidate
 		if err := rows.Scan(&c.ID, &c.Path, &c.Class, &c.Title); err != nil {
-			continue
+			return nil, fmt.Errorf("read screenshot: %w", err)
 		}
 		c.TieBreak = c.ID
 
@@ -202,6 +194,9 @@ func searchScreenshots(query string) []screenshotCandidate {
 		hits = append(hits, c)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Score == hits[j].Score {
 			return hits[i].TieBreak > hits[j].TieBreak
@@ -213,7 +208,7 @@ func searchScreenshots(query string) []screenshotCandidate {
 		hits = hits[:tarragonOnceLimit]
 	}
 
-	return hits
+	return hits, nil
 }
 
 func scoreCandidate(c screenshotCandidate, q string) float64 {
