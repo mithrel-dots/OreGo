@@ -14,7 +14,7 @@ func TestUpgradeAndSearchOCR(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := &models.Screenshot{FilePath: filepath.Join(t.TempDir(), "old.png")}
-	if err := store.Save(old, nil); err != nil {
+	if err := store.Save(old); err != nil {
 		t.Fatal(err)
 	}
 	// Recreate the pre-OCR database with one existing history entry.
@@ -30,9 +30,15 @@ func TestUpgradeAndSearchOCR(t *testing.T) {
 	}
 	defer store.Close()
 
-	sc := &models.Screenshot{FilePath: filepath.Join(t.TempDir(), "new.png")}
-	if err := store.Save(sc, &OCRResult{Text: `Server: "Connection refused" (E-42)`}); err != nil {
+	sc := &models.Screenshot{FilePath: filepath.Join(t.TempDir(), "new.png"), Clients: []models.Client{{Class: "kitty"}}}
+	if err := store.Save(sc); err != nil {
 		t.Fatal(err)
+	}
+	// Capture and a backfill pass may both record the same scan.
+	for range 2 {
+		if err := store.RecordOCR(sc.ID, `Server: "Connection refused" (E-42)`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	all, err := store.ListScreenshots(0, "", "")
 	if err != nil || len(all) != 2 || all[1].ID != old.ID {
@@ -53,8 +59,12 @@ func TestUpgradeAndSearchOCR(t *testing.T) {
 	if err := store.DeleteScreenshot(sc.ID); err != nil {
 		t.Fatal(err)
 	}
+	// A scan that finishes after its screenshot was deleted must not be indexed.
+	if err := store.RecordOCR(sc.ID, "connection"); err != nil {
+		t.Fatal(err)
+	}
 	var count int
-	if err := store.db.QueryRow("SELECT count(*) FROM screenshot_ocr WHERE screenshot_ocr MATCH 'connection'").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("remaining index hits: %d, %v", count, err)
+	if err := store.db.QueryRow("SELECT (SELECT count(*) FROM screenshot_ocr WHERE screenshot_ocr MATCH 'connection') + (SELECT count(*) FROM clients)").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rows left after delete: %d, %v", count, err)
 	}
 }

@@ -36,33 +36,33 @@ Everything goes into `~/.local/share/orego/orego.db`.
 *   **Filter:** `orego list --filter-by app firefox`
 
 ### OCR (Optional)
-Save the edited screenshot and retain its recognized text in the local SQLite database:
 
 ```sh
-orego capture --index-ocr
-orego list --filter-by ocr 'connection refused'
+orego capture --index-ocr                        # save the screenshot and index its text
+orego list --filter-by ocr 'connection refused'  # find it later
+orego capture --ocr                              # copy the text to the clipboard; nothing is saved
 ```
 
-Search matches a sequence of words in order. An empty OCR search returns no rows. Older and ordinary captures become searchable after a backfill. Use `orego capture --ocr` to copy recognized text to the clipboard without saving a screenshot or history entry.
+Search matches the words as one phrase. Recognized text stays in the local database until the screenshot is deleted. Captures taken without `--index-ocr` become searchable after a backfill.
 
 ### Index existing screenshots
 
-Run `orego ocr backfill` to scan existing saved images with the configured OCR command. The local database retains recognized text until the history entry is deleted. Each pass skips completed scans, including images with no readable text. Failed images are retried on the next pass. Overlapping passes skip the busy library, and an interrupted pass resumes on the next invocation.
+`orego ocr backfill` scans every saved image that has no completed scan, using the configured OCR command. Images without text count as done, and failed images are retried on the next run. It is safe to interrupt, and a second run started while one is active exits immediately.
 
-To opt in to scanning every 15 minutes, install the example user units from this checkout. The service expects OreGo in `/usr/local/bin`. Adjust `ExecStart` if installed elsewhere. Enabling the timer indexes existing saved images as well as future captures.
+To run it every 15 minutes, install the example user units. They expect `/usr/local/bin/orego`, so adjust `ExecStart` if yours is elsewhere. The first run indexes all existing screenshots.
 
 ```sh
 mkdir -p ~/.config/systemd/user
 cp contrib/systemd/orego-ocr.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now orego-ocr.timer
-systemctl --user list-timers orego-ocr.timer
-journalctl --user -u orego-ocr.service
+systemctl --user list-timers orego-ocr.timer   # status
+journalctl --user -u orego-ocr.service         # logs
 ```
 
-Disable scheduled scans with `systemctl --user disable --now orego-ocr.timer`. To interrupt an active pass, run `systemctl --user stop orego-ocr.service`.
+Disable it with `systemctl --user disable --now orego-ocr.timer`.
 
-Alternatively, add this line with `crontab -e`, using your installed binary path. Remove the line to disable it. The log records pass summaries and errors.
+Or use cron instead (`crontab -e`, remove the line to disable):
 
 ```cron
 */15 * * * * /usr/local/bin/orego ocr backfill >> "$HOME/.orego-ocr.log" 2>&1

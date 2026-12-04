@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"os/signal"
-
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -26,10 +25,7 @@ func runBackfill(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Capture.OCR.Cmd == "" {
-		cfg.Capture.OCR.Cmd = "tesseract"
-	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return ocrscan.Backfill(ctx, path, cfg.Capture.OCR, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	return ocrscan.Backfill(ctx, path, cfg.Capture.OCR)
 }

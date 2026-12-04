@@ -1,11 +1,9 @@
 package ocr
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
@@ -28,13 +26,19 @@ func TestBackfillResumeAndOverlap(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range []string{missing, empty} {
-		if err := store.Save(&models.Screenshot{FilePath: file}, nil); err != nil {
+		if err := store.Save(&models.Screenshot{FilePath: file}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	cfg := config.CommandConfig{Cmd: "cat", Args: []string{"{{.Input}}"}}
-	var log bytes.Buffer
-	run := func() error { log.Reset(); return Backfill(context.Background(), path, cfg, &log, &log) }
+	run := func() error { return Backfill(context.Background(), path, cfg) }
+	pending := func() int {
+		images, err := store.PendingOCR()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(images)
+	}
 	lock, err := os.Create(path + ".ocr.lock")
 	if err != nil {
 		t.Fatal(err)
@@ -43,36 +47,31 @@ func TestBackfillResumeAndOverlap(t *testing.T) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(); err != nil || !strings.Contains(log.String(), "already running") {
-		t.Fatalf("overlap: %s %v", log.String(), err)
+	if err := run(); err != nil || pending() != 2 {
+		t.Fatalf("overlap: pending=%d, err=%v", pending(), err)
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(); err == nil || !strings.Contains(log.String(), "1 completed, 1 failed") {
-		t.Fatalf("first pass: %s %v", log.String(), err)
+	// The empty image completes; the missing one fails and stays pending.
+	if err := run(); err == nil || pending() != 1 {
+		t.Fatalf("first pass: pending=%d, err=%v", pending(), err)
 	}
+	// Removing the completed image makes any rescan of it fail the later passes.
 	if err := os.Remove(empty); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(missing, []byte("connection refused"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(); err != nil || !strings.Contains(log.String(), "1 completed, 0 failed") {
-		t.Fatalf("retry: %s %v", log.String(), err)
+	if err := run(); err != nil || pending() != 0 {
+		t.Fatalf("retry: pending=%d, err=%v", pending(), err)
 	}
-	if err := run(); err != nil || !strings.Contains(log.String(), "0 completed, 0 failed") {
-		t.Fatalf("resume: %s %v", log.String(), err)
+	if err := run(); err != nil {
+		t.Fatalf("resume: %v", err)
 	}
 	hits, err := store.ListScreenshots(0, "ocr", "connection refused")
 	if err != nil || len(hits) != 1 || hits[0].FilePath != missing {
 		t.Fatalf("search: %v %v", hits, err)
-	}
-	if err := store.DeleteScreenshot(hits[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := store.RecordOCR(context.Background(), hits[0].ID, db.OCRResult{Text: "stale"})
-	if err != nil || saved {
-		t.Fatalf("deleted during scan: saved=%v, err=%v", saved, err)
 	}
 }

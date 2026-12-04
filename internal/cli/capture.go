@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"orego/internal/config"
-	"orego/internal/db"
 	ocrscan "orego/internal/ocr"
 	"orego/pkg/hyprland"
 )
@@ -182,8 +181,7 @@ func runCapture(cmd *cobra.Command, args []string) error {
 		return nil // Exit without saving to DB
 	}
 
-	dbPath := filepath.Join(homeDir, ".local/share/orego/orego.db")
-	store, err := db.New(dbPath)
+	store, err := openLibrary()
 	if err != nil {
 		return fmt.Errorf("error initializing DB: %w", err)
 	}
@@ -194,7 +192,7 @@ func runCapture(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("error creating screenshots dir: %w", err)
 	}
 
-	timestamp := time.Now().Format("2006-01-02_15-04-05.000000000")
+	timestamp := time.Now().Format("2006-01-02_15-04-05")
 	targetFilename := fmt.Sprintf("%s_orego.png", timestamp)
 	targetPath := filepath.Join(screenshotsDir, targetFilename)
 
@@ -242,14 +240,7 @@ func runCapture(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 
 	data.FilePath = targetPath
-	var result *db.OCRResult
-	var ocrErr error
-	if indexOCR {
-		var text []byte
-		text, ocrErr = recognizeText(cmd, cfg, targetPath)
-		result = &db.OCRResult{Text: string(text), Failed: ocrErr != nil}
-	}
-	if err := store.Save(data, result); err != nil {
+	if err := store.Save(data); err != nil {
 		return fmt.Errorf("image saved to %s, but saving history failed: %w", targetPath, err)
 	}
 
@@ -258,8 +249,15 @@ func runCapture(cmd *cobra.Command, args []string) error {
 	if err := encoder.Encode(data); err != nil {
 		return fmt.Errorf("write saved screenshot metadata: %w", err)
 	}
-	if ocrErr != nil {
-		return fmt.Errorf("screenshot saved to %s and recorded in history, but OCR indexing failed: %w", targetPath, ocrErr)
+	if indexOCR {
+		// A failed scan records nothing, so `orego ocr backfill` retries it.
+		text, err := recognizeText(cmd, cfg, targetPath)
+		if err == nil {
+			err = store.RecordOCR(data.ID, string(text))
+		}
+		if err != nil {
+			return fmt.Errorf("screenshot saved to %s and recorded in history, but OCR indexing failed: %w", targetPath, err)
+		}
 	}
 	return nil
 }

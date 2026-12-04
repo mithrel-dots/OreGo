@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -22,17 +20,7 @@ func Recognize(ctx context.Context, cfg config.CommandConfig, path string) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("render OCR arguments: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, cfg.Cmd, args...)
-	// A configured shell wrapper may start children that inherit its output pipes.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
-	}
-	out, err := cmd.Output()
+	out, err := exec.CommandContext(ctx, cfg.Cmd, args...).Output()
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
@@ -43,11 +31,14 @@ func Recognize(ctx context.Context, cfg config.CommandConfig, path string) ([]by
 	return out, nil
 }
 
-// Backfill runs at most one pass over the library and reports retryable failures.
-func Backfill(ctx context.Context, path string, cfg config.CommandConfig, out, diagnostics io.Writer) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+// Backfill scans every saved image without a completed scan. Failed images
+// stay pending for the next pass; a pass already running on the library wins.
+func Backfill(ctx context.Context, path string, cfg config.CommandConfig) error {
+	store, err := db.New(path)
+	if err != nil {
 		return err
 	}
+	defer store.Close()
 	lock, err := os.OpenFile(path+".ocr.lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return fmt.Errorf("open OCR lock: %w", err)
@@ -55,54 +46,34 @@ func Backfill(ctx context.Context, path string, cfg config.CommandConfig, out, d
 	defer lock.Close()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			fmt.Fprintln(out, "OCR backfill already running")
+			fmt.Println("OCR backfill already running")
 			return nil
 		}
 		return fmt.Errorf("lock OCR library: %w", err)
 	}
-	store, err := db.New(path)
-	if err != nil {
+	images, err := store.PendingOCR()
+	if err != nil || len(images) == 0 {
 		return err
 	}
-	defer store.Close()
-	images, err := store.PendingOCR(ctx)
-	if err != nil {
-		return err
+	if _, err := exec.LookPath(cfg.Cmd); err != nil {
+		return fmt.Errorf("locate OCR command: %w", err)
 	}
-	if len(images) > 0 {
-		executable, err := exec.LookPath(cfg.Cmd)
+	failed := 0
+	for id, image := range images {
+		text, err := Recognize(ctx, cfg, image)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
-			return fmt.Errorf("locate OCR command: %w", err)
-		}
-		cfg.Cmd = executable
-	}
-	var completed, failed, deleted int
-	for _, image := range images {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		text, scanErr := Recognize(ctx, cfg, image.Path)
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if errors.Is(scanErr, os.ErrNotExist) {
-			return scanErr
-		}
-		saved, err := store.RecordOCR(ctx, image.ID, db.OCRResult{Text: string(text), Failed: scanErr != nil})
-		if err != nil {
-			return fmt.Errorf("record OCR for screenshot %d: %w", image.ID, err)
-		}
-		switch {
-		case !saved:
-			deleted++
-		case scanErr != nil:
 			failed++
-			fmt.Fprintf(diagnostics, "Screenshot %d (%s): %v\n", image.ID, image.Path, scanErr)
-		default:
-			completed++
+			fmt.Fprintf(os.Stderr, "Screenshot %d (%s): %v\n", id, image, err)
+			continue
+		}
+		if err := store.RecordOCR(id, string(text)); err != nil {
+			return err
 		}
 	}
-	fmt.Fprintf(out, "OCR backfill: %d completed, %d failed, %d deleted\n", completed, failed, deleted)
+	fmt.Printf("OCR backfill: %d indexed, %d failed\n", len(images)-failed, failed)
 	if failed > 0 {
 		return fmt.Errorf("%d screenshot(s) need another OCR attempt", failed)
 	}

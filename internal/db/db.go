@@ -3,7 +3,6 @@ package db
 import (
 	"database/sql"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,12 +23,8 @@ func New(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("failed to create db directory: %w", err)
 	}
 
-	absolute, err := filepath.Abs(dbPath)
-	if err != nil {
-		return nil, fmt.Errorf("resolve database path: %w", err)
-	}
-	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
-	db, err := sql.Open("sqlite", dsn.String())
+	// foreign_keys makes client rows cascade; busy_timeout lets capture and backfill overlap.
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open db: %w", err)
 	}
@@ -101,10 +96,6 @@ func (s *Store) init() error {
 		return fmt.Errorf("failed to create clients table: %w", err)
 	}
 	_, err := s.db.Exec(`
-        CREATE TABLE IF NOT EXISTS ocr_failures (screenshot_id INTEGER PRIMARY KEY);
-        CREATE TRIGGER IF NOT EXISTS delete_ocr_failure AFTER DELETE ON screenshots BEGIN
-            DELETE FROM ocr_failures WHERE screenshot_id = OLD.id;
-        END;
         CREATE VIRTUAL TABLE IF NOT EXISTS screenshot_ocr USING fts5(text);
         CREATE TRIGGER IF NOT EXISTS delete_screenshot_ocr AFTER DELETE ON screenshots
         BEGIN
@@ -116,8 +107,8 @@ func (s *Store) init() error {
 	return nil
 }
 
-// Save records a screenshot and indexes any recognized text in the same transaction.
-func (s *Store) Save(sc *models.Screenshot, result *OCRResult) error {
+// Save records a screenshot and sets its ID.
+func (s *Store) Save(sc *models.Screenshot) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -143,11 +134,6 @@ func (s *Store) Save(sc *models.Screenshot, result *OCRResult) error {
 	id, err := res.LastInsertId()
 	if err != nil {
 		return err
-	}
-	if result != nil {
-		if _, err := writeOCR(tx, id, *result); err != nil {
-			return err
-		}
 	}
 	for _, client := range sc.Clients {
 		_, err := tx.Exec(`
@@ -187,9 +173,8 @@ func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]m
 
 	if filterField == "ocr" {
 		// Quote the whole phrase so punctuation and FTS operators are literal input.
-		phrase := strings.ReplaceAll(filterValue, "\x00", " ")
 		baseQuery += " WHERE id IN (SELECT rowid FROM screenshot_ocr WHERE screenshot_ocr MATCH ?)"
-		args = append(args, `"`+strings.ReplaceAll(phrase, `"`, `""`)+`"`)
+		args = append(args, `"`+strings.ReplaceAll(filterValue, `"`, `""`)+`"`)
 	} else if dbField, ok := fieldMap[filterField]; ok && filterValue != "" {
 		baseQuery += fmt.Sprintf(" WHERE %s LIKE ?", dbField)
 		args = append(args, "%"+filterValue+"%")
@@ -232,7 +217,11 @@ func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]m
 
 // ListAllPaths maps capture IDs to image paths for cleanup.
 func (s *Store) ListAllPaths() (map[int64]string, error) {
-	rows, err := s.db.Query("SELECT id, file_path FROM screenshots")
+	return s.paths("SELECT id, file_path FROM screenshots")
+}
+
+func (s *Store) paths(query string) (map[int64]string, error) {
+	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query paths: %w", err)
 	}

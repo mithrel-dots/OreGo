@@ -52,9 +52,7 @@ func GetScreenshotData(captureAll bool) (*models.Screenshot, error) {
 	var activeWin HyprWindow
 	if len(rawActive) > 0 && string(rawActive) != "{}" {
 		// Ignore error here as empty active window is possible (e.g. desktop focused)
-		if err := json.Unmarshal(rawActive, &activeWin); err != nil {
-			return nil, fmt.Errorf("parse active window: %w", err)
-		}
+		_ = json.Unmarshal(rawActive, &activeWin)
 	}
 
 	rawMonitors, err := runHyprctl("monitors", "-j")
