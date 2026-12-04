@@ -167,6 +167,8 @@ orego tarragon select <result-id> [action]
 ```
 
 - `query` prints one JSON payload with screenshot results.
+  It matches the window title, app and file name of the 250 newest screenshots,
+  plus the OCR text of any indexed screenshot as a whole-word phrase.
 - `select` executes against `result-id` directly (no prior query state required).
 - Supported actions are `open` (default) and `delete`.
 

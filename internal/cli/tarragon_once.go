@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,8 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	_ "modernc.org/sqlite"
-	"net/url"
+	"orego/pkg/models"
 )
 
 const tarragonOnceLimit = 50
@@ -148,55 +146,43 @@ func getScreenshotPathByID(id int64) (string, error) {
 }
 
 func searchScreenshots(query string) ([]screenshotCandidate, error) {
-	dbPath, err := libraryPath()
+	store, err := openLibrary()
 	if err != nil {
 		return nil, err
 	}
+	defer store.Close()
 
-	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-
-	dsn := (&url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro"}).String()
-	dbConn, err := sql.Open("sqlite", dsn)
+	recent, err := store.ListScreenshots(tarragonSearchScanLimit, "", "")
 	if err != nil {
 		return nil, err
 	}
-	defer dbConn.Close()
-
-	rows, err := dbConn.Query(`
-		SELECT id, file_path, active_window_class, active_window_title
-		FROM screenshots
-		ORDER BY id DESC
-		LIMIT ?
-	`, tarragonSearchScanLimit)
+	// Text hits come from the whole library; an empty query has none.
+	textHits, err := store.ListScreenshots(tarragonSearchScanLimit, "ocr", query)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	q := strings.ToLower(strings.TrimSpace(query))
 	hits := make([]screenshotCandidate, 0, tarragonOnceLimit)
-
-	for rows.Next() {
-		var c screenshotCandidate
-		if err := rows.Scan(&c.ID, &c.Path, &c.Class, &c.Title); err != nil {
-			return nil, fmt.Errorf("read screenshot: %w", err)
+	seen := make(map[int64]bool)
+	add := func(shots []models.Screenshot, textScore float64) {
+		for _, sc := range shots {
+			if seen[sc.ID] {
+				continue
+			}
+			seen[sc.ID] = true
+			c := screenshotCandidate{ID: sc.ID, Path: sc.FilePath, Class: sc.ActiveWindow.Class, Title: sc.ActiveWindow.Title, TieBreak: sc.ID}
+			c.Score = scoreCandidate(c, q) + textScore
+			if q != "" && c.Score == 0 {
+				continue
+			}
+			hits = append(hits, c)
 		}
-		c.TieBreak = c.ID
-
-		c.Score = scoreCandidate(c, q)
-		if q != "" && c.Score == 0 {
-			continue
-		}
-		hits = append(hits, c)
 	}
+	// Text hits go first so a screenshot that also matches by title keeps the bonus.
+	add(textHits, 1)
+	add(recent, 0)
 
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].Score == hits[j].Score {
 			return hits[i].TieBreak > hits[j].TieBreak
