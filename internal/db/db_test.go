@@ -14,7 +14,7 @@ func TestUpgradeAndSearchOCR(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := &models.Screenshot{FilePath: filepath.Join(t.TempDir(), "old.png")}
-	if err := store.Save(old, ""); err != nil {
+	if err := store.Save(old, nil); err != nil {
 		t.Fatal(err)
 	}
 	// Recreate the pre-OCR database with one existing history entry.
@@ -31,7 +31,7 @@ func TestUpgradeAndSearchOCR(t *testing.T) {
 	defer store.Close()
 
 	sc := &models.Screenshot{FilePath: filepath.Join(t.TempDir(), "new.png")}
-	if err := store.Save(sc, `Server: "Connection refused" (E-42)`); err != nil {
+	if err := store.Save(sc, &OCRResult{Text: `Server: "Connection refused" (E-42)`}); err != nil {
 		t.Fatal(err)
 	}
 	all, err := store.ListScreenshots(0, "", "")

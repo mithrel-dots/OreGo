@@ -92,6 +92,10 @@ func (s *Store) init() error {
 		return fmt.Errorf("failed to create clients table: %w", err)
 	}
 	_, err := s.db.Exec(`
+        CREATE TABLE IF NOT EXISTS ocr_failures (screenshot_id INTEGER PRIMARY KEY);
+        CREATE TRIGGER IF NOT EXISTS delete_ocr_failure AFTER DELETE ON screenshots BEGIN
+            DELETE FROM ocr_failures WHERE screenshot_id = OLD.id;
+        END;
         CREATE VIRTUAL TABLE IF NOT EXISTS screenshot_ocr USING fts5(text);
         CREATE TRIGGER IF NOT EXISTS delete_screenshot_ocr AFTER DELETE ON screenshots
         BEGIN
@@ -104,7 +108,7 @@ func (s *Store) init() error {
 }
 
 // Save records a screenshot and indexes any recognized text in the same transaction.
-func (s *Store) Save(sc *models.Screenshot, ocrText string) error {
+func (s *Store) Save(sc *models.Screenshot, result *OCRResult) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -131,12 +135,11 @@ func (s *Store) Save(sc *models.Screenshot, ocrText string) error {
 	if err != nil {
 		return err
 	}
-	if ocrText != "" {
-		if _, err := tx.Exec("INSERT INTO screenshot_ocr(rowid, text) VALUES (?, ?)", id, ocrText); err != nil {
-			return fmt.Errorf("index screenshot text: %w", err)
+	if result != nil {
+		if _, err := writeOCR(tx, id, *result); err != nil {
+			return err
 		}
 	}
-
 	for _, client := range sc.Clients {
 		_, err := tx.Exec(`
 			INSERT INTO clients (screenshot_id, address, class, title, pid, workspace_id)

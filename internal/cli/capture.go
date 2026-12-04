@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"orego/internal/config"
 	"orego/internal/db"
+	ocrscan "orego/internal/ocr"
 	"orego/pkg/hyprland"
 )
 
@@ -116,25 +117,10 @@ func runOCRFlow(cmd *cobra.Command, tmpPath string, cfg config.Config) error {
 }
 
 func recognizeText(cmd *cobra.Command, cfg config.Config, path string) ([]byte, error) {
-	ocrCmdToUse := ocrCmd
-	if !cmd.Flags().Changed("ocr-cmd") && cfg.Capture.OCR.Cmd != "" {
-		ocrCmdToUse = cfg.Capture.OCR.Cmd
+	if cmd.Flags().Changed("ocr-cmd") || cfg.Capture.OCR.Cmd == "" {
+		cfg.Capture.OCR.Cmd = ocrCmd
 	}
-
-	ocrArgs, err := config.RenderArgs(cfg.Capture.OCR.Args, map[string]string{
-		"Input": path,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("render OCR arguments: %w", err)
-	}
-
-	ocrCommand := exec.Command(ocrCmdToUse, ocrArgs...)
-	text, err := ocrCommand.Output()
-	if err != nil {
-		return nil, fmt.Errorf("ocr command failed: %w", err)
-	}
-
-	return text, nil
+	return ocrscan.Recognize(cmd.Context(), cfg.Capture.OCR, path)
 }
 
 func runCapture(cmd *cobra.Command, args []string) error {
@@ -189,7 +175,7 @@ func runCapture(cmd *cobra.Command, args []string) error {
 
 	if ocr {
 		if err := runOCRFlow(cmd, tmpPath, cfg); err != nil {
-			return fmt.Errorf("oCR failed: %w", err)
+			return fmt.Errorf("OCR failed: %w", err)
 		}
 		return nil // Exit without saving to DB
 	}
@@ -254,12 +240,14 @@ func runCapture(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 
 	data.FilePath = targetPath
-	var text []byte
+	var result *db.OCRResult
 	var ocrErr error
 	if indexOCR {
+		var text []byte
 		text, ocrErr = recognizeText(cmd, cfg, targetPath)
+		result = &db.OCRResult{Text: string(text), Failed: ocrErr != nil}
 	}
-	if err := store.Save(data, string(text)); err != nil {
+	if err := store.Save(data, result); err != nil {
 		return fmt.Errorf("image saved to %s, but saving history failed: %w", targetPath, err)
 	}
 

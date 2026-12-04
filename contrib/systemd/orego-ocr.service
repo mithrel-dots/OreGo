@@ -1,0 +1,6 @@
+[Unit]
+Description=Index text from saved OreGo screenshots
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/orego ocr backfill
