@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -90,10 +91,20 @@ func (s *Store) init() error {
 	if _, err := s.db.Exec(queryClients); err != nil {
 		return fmt.Errorf("failed to create clients table: %w", err)
 	}
+	_, err := s.db.Exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS screenshot_ocr USING fts5(text);
+        CREATE TRIGGER IF NOT EXISTS delete_screenshot_ocr AFTER DELETE ON screenshots
+        BEGIN
+            DELETE FROM screenshot_ocr WHERE rowid = OLD.id;
+        END;`)
+	if err != nil {
+		return fmt.Errorf("initialize OCR index: %w", err)
+	}
 	return nil
 }
 
-func (s *Store) Save(sc *models.Screenshot) error {
+// Save records a screenshot and indexes any recognized text in the same transaction.
+func (s *Store) Save(sc *models.Screenshot, ocrText string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -120,7 +131,11 @@ func (s *Store) Save(sc *models.Screenshot) error {
 	if err != nil {
 		return err
 	}
-	sc.ID = id
+	if ocrText != "" {
+		if _, err := tx.Exec("INSERT INTO screenshot_ocr(rowid, text) VALUES (?, ?)", id, ocrText); err != nil {
+			return fmt.Errorf("index screenshot text: %w", err)
+		}
+	}
 
 	for _, client := range sc.Clients {
 		_, err := tx.Exec(`
@@ -133,7 +148,11 @@ func (s *Store) Save(sc *models.Screenshot) error {
 		}
 	}
 
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit screenshot: %w", err)
+	}
+	sc.ID = id
+	return nil
 }
 
 func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]models.Screenshot, error) {
@@ -153,7 +172,12 @@ func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]m
 		"title": "active_window_title",
 	}
 
-	if dbField, ok := fieldMap[filterField]; ok && filterValue != "" {
+	if filterField == "ocr" {
+		// Quote the whole phrase so punctuation and FTS operators are literal input.
+		phrase := strings.ReplaceAll(filterValue, "\x00", " ")
+		baseQuery += " WHERE id IN (SELECT rowid FROM screenshot_ocr WHERE screenshot_ocr MATCH ?)"
+		args = append(args, `"`+strings.ReplaceAll(phrase, `"`, `""`)+`"`)
+	} else if dbField, ok := fieldMap[filterField]; ok && filterValue != "" {
 		baseQuery += fmt.Sprintf(" WHERE %s LIKE ?", dbField)
 		args = append(args, "%"+filterValue+"%")
 	}
@@ -187,6 +211,9 @@ func (s *Store) ListScreenshots(limit int, filterField, filterValue string) ([]m
 		sc.Capture.Ts = ts
 		results = append(results, sc)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read screenshots: %w", err)
+	}
 	return results, nil
 }
 
@@ -205,6 +232,9 @@ func (s *Store) ListAllPaths() (map[int64]string, error) {
 			return nil, err
 		}
 		paths[id] = path
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read screenshot paths: %w", err)
 	}
 	return paths, nil
 }

@@ -36,7 +36,14 @@ Everything goes into `~/.local/share/orego/orego.db`.
 *   **Filter:** `orego list --filter-by app firefox`
 
 ### OCR (Optional)
-If you have `tesseract` installed, you can use `orego capture --ocr` to grab text from the screen and copy it to your clipboard. It doesn't save the image to the DB in this mode.
+Save the edited screenshot and retain its recognized text in the local SQLite database:
+
+```sh
+orego capture --index-ocr
+orego list --filter-by ocr 'connection refused'
+```
+
+Search matches a sequence of words in order. An empty OCR search returns no rows. Older captures and ordinary captures have no indexed text. Use `orego capture --ocr` to copy recognized text to the clipboard without saving a screenshot or history entry.
 
 ### Cleanup
 `orego cleanup` checks if the files still exist and removes dead rows from the database.

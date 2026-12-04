@@ -18,6 +18,7 @@ import (
 var (
 	timeout      time.Duration
 	ocr          bool
+	indexOCR     bool
 	all          bool
 	grimCmd      string
 	editorCmd    string
@@ -29,12 +30,14 @@ var (
 var captureCmd = &cobra.Command{
 	Use:   "capture",
 	Short: "Capture a screenshot with metadata",
-	Run:   runCapture,
+	RunE:  runCapture,
 }
 
 func init() {
 	captureCmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "Max time to wait for file creation after editor closes")
 	captureCmd.Flags().BoolVar(&ocr, "ocr", false, "Perform OCR and copy to clipboard (no DB save)")
+	captureCmd.Flags().BoolVar(&indexOCR, "index-ocr", false, "Index text from the saved screenshot for search")
+	captureCmd.MarkFlagsMutuallyExclusive("ocr", "index-ocr")
 	captureCmd.Flags().BoolVar(&all, "all", false, "Capture all visible workspaces")
 	captureCmd.Flags().StringVar(&grimCmd, "grim-cmd", "grim", "Command used to capture screenshots")
 	captureCmd.Flags().StringVar(&editorCmd, "editor-cmd", "satty", "Command used to edit/annotate screenshots")
@@ -44,16 +47,11 @@ func init() {
 	rootCmd.AddCommand(captureCmd)
 }
 
-func runOCRFlow(cmd *cobra.Command, tmpPath string) error {
+func runOCRFlow(cmd *cobra.Command, tmpPath string, cfg config.Config) error {
 	ocrPath := filepath.Join(
 		os.TempDir(),
 		fmt.Sprintf("orego-ocr-%d.png", time.Now().UnixNano()),
 	)
-
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
 
 	fmt.Println("Opening editor for OCR... (Crop if needed, then click Save)")
 
@@ -79,22 +77,9 @@ func runOCRFlow(cmd *cobra.Command, tmpPath string) error {
 	}
 	defer os.Remove(ocrPath)
 
-	ocrCmdToUse := ocrCmd
-	if !cmd.Flags().Changed("ocr-cmd") && cfg.Capture.OCR.Cmd != "" {
-		ocrCmdToUse = cfg.Capture.OCR.Cmd
-	}
-
-	ocrArgs, err := config.RenderArgs(cfg.Capture.OCR.Args, map[string]string{
-		"Input": ocrPath,
-	})
+	text, err := recognizeText(cmd, cfg, ocrPath)
 	if err != nil {
 		return err
-	}
-
-	ocrCommand := exec.Command(ocrCmdToUse, ocrArgs...)
-	text, err := ocrCommand.Output()
-	if err != nil {
-		return fmt.Errorf("ocr command failed: %w", err)
 	}
 
 	clipboardCmdToUse := clipboardCmd
@@ -130,29 +115,49 @@ func runOCRFlow(cmd *cobra.Command, tmpPath string) error {
 	return nil
 }
 
-func runCapture(cmd *cobra.Command, args []string) {
+func recognizeText(cmd *cobra.Command, cfg config.Config, path string) ([]byte, error) {
+	ocrCmdToUse := ocrCmd
+	if !cmd.Flags().Changed("ocr-cmd") && cfg.Capture.OCR.Cmd != "" {
+		ocrCmdToUse = cfg.Capture.OCR.Cmd
+	}
+
+	ocrArgs, err := config.RenderArgs(cfg.Capture.OCR.Args, map[string]string{
+		"Input": path,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("render OCR arguments: %w", err)
+	}
+
+	ocrCommand := exec.Command(ocrCmdToUse, ocrArgs...)
+	text, err := ocrCommand.Output()
+	if err != nil {
+		return nil, fmt.Errorf("ocr command failed: %w", err)
+	}
+
+	return text, nil
+}
+
+func runCapture(cmd *cobra.Command, args []string) error {
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error getting home dir: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error getting home dir: %w", err)
 	}
 
 	data, err := hyprland.GetScreenshotData(all)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error fetching data: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error fetching data: %w", err)
 	}
 
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error loading config: %w", err)
 	}
 
 	tmpFile, err := os.CreateTemp("", "orego-raw-*.png")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error creating temp file: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error creating temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	tmpFile.Close()
@@ -175,38 +180,33 @@ func runCapture(cmd *cobra.Command, args []string) {
 		"Output":  tmpPath,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error rendering grim args: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error rendering grim args: %w", err)
 	}
 
 	if err := exec.Command(grimCmdToUse, grimArgs...).Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error running grim: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error running grim: %w", err)
 	}
 
 	if ocr {
-		if err := runOCRFlow(cmd, tmpPath); err != nil {
-			fmt.Fprintf(os.Stderr, "OCR failed: %v\n", err)
-			os.Exit(1)
+		if err := runOCRFlow(cmd, tmpPath, cfg); err != nil {
+			return fmt.Errorf("oCR failed: %w", err)
 		}
-		return // Exit without saving to DB
+		return nil // Exit without saving to DB
 	}
 
 	dbPath := filepath.Join(homeDir, ".local/share/orego/orego.db")
 	store, err := db.New(dbPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error initializing DB: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error initializing DB: %w", err)
 	}
 	defer store.Close()
 
 	screenshotsDir := filepath.Join(homeDir, "Pictures", "Screenshots")
 	if err := os.MkdirAll(screenshotsDir, 0755); err != nil {
-		fmt.Fprintf(os.Stderr, "Error creating screenshots dir: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error creating screenshots dir: %w", err)
 	}
 
-	timestamp := time.Now().Format("2006-01-02_15-04-05")
+	timestamp := time.Now().Format("2006-01-02_15-04-05.000000000")
 	targetFilename := fmt.Sprintf("%s_orego.png", timestamp)
 	targetPath := filepath.Join(screenshotsDir, targetFilename)
 
@@ -221,8 +221,7 @@ func runCapture(cmd *cobra.Command, args []string) {
 		"Output": targetPath,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error rendering editor args: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("error rendering editor args: %w", err)
 	}
 
 	sattyCmd := exec.Command(editorCmdToUse, editorArgs...)
@@ -250,17 +249,25 @@ func runCapture(cmd *cobra.Command, args []string) {
 	if !found {
 		fmt.Println()
 		fmt.Fprintln(os.Stderr, "Screenshot discarded (not saved within timeout).")
-		return
+		return nil
 	}
 	fmt.Println()
 
 	data.FilePath = targetPath
-	if err := store.Save(data); err != nil {
-		fmt.Fprintf(os.Stderr, "Error saving to DB: %v\n", err)
-		os.Exit(1)
+	var text []byte
+	var ocrErr error
+	if indexOCR {
+		text, ocrErr = recognizeText(cmd, cfg, targetPath)
+	}
+	if err := store.Save(data, string(text)); err != nil {
+		return fmt.Errorf("image saved to %s, but saving history failed: %w", targetPath, err)
 	}
 
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	encoder.Encode(data)
+	if ocrErr != nil {
+		return fmt.Errorf("screenshot saved to %s and recorded in history, but OCR indexing failed: %w", targetPath, ocrErr)
+	}
+	return nil
 }

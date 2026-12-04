@@ -25,7 +25,7 @@ var listCmd = &cobra.Command{
 }
 
 func init() {
-	listCmd.Flags().StringVar(&filterField, "filter-by", "", "Field to filter by (app, title)")
+	listCmd.Flags().StringVar(&filterField, "filter-by", "", "Field to filter by (app, title, ocr)")
 	listCmd.Flags().StringVar(&filterValue, "value", "", "Value to search for")
 	listCmd.Flags().BoolVar(&useTui, "tui", false, "Open interactive TUI")
 	listCmd.Flags().BoolVar(&useTv, "tv", false, "Output tab-separated rows for television")
@@ -52,7 +52,7 @@ func runList(cmd *cobra.Command, args []string) {
 	defer store.Close()
 
 	if useTv {
-		screenshots, err := store.ListScreenshots(0, "", "")
+		screenshots, err := store.ListScreenshots(0, filterField, filterValue)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error listing screenshots: %v\n", err)
 			os.Exit(1)
@@ -70,6 +70,10 @@ func runList(cmd *cobra.Command, args []string) {
 	}
 
 	if useTui {
+		if filterField == "ocr" {
+			fmt.Fprintln(os.Stderr, "OCR search requires plain list output or --tv. Omit --tui.")
+			os.Exit(1)
+		}
 		if err := tui.RenderTable(store); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running TUI: %v\n", err)
 			os.Exit(1)
